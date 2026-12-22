@@ -1,6 +1,6 @@
 # Independent Makers Marketplace
 
-This Lab 2 Spring Boot API stores seller profiles and their handmade product listings in PostgreSQL. Each listing belongs to one seller. Users can create and update either resource, search by a complete category tag regardless of case, and retrieve a seller’s listings.
+Independent Makers Marketplace helps shoppers discover handmade goods and the people who make them. Makers can introduce their shops and list their products. Shoppers can browse a shop's catalog or search across shops by category, such as ceramics or jewelry.
 
 ## Tech Stack
 
