@@ -33,6 +33,7 @@ build/
 .vscode/
 
 ### Local Notes, Assignments & Reference PDFs ###
+.env
 notes/
 assignment/
 Independet Makers MarketPlace.pdf
