@@ -1,17 +1,6 @@
 # Independent Makers Marketplace
 
-A Spring Boot REST API for **Independent Makers Marketplace**, a storefront platform where independent makers manage shop profiles and handmade product listings, and customers browse products, manage carts, complete stock-safe checkouts, and track order fulfilment.
-
----
-
-## About the Project
-
-- **Seller Directory & Product Catalog:** Makers register shop profiles with unique contact emails and categories, and publish product listings linked to their seller profile with category tags, descriptions, pricing, stock, and photos.
-- **Discovery:** Shoppers browse and search sellers and product listings by category/tag or price.
-- **Cart & Stock-Safe Checkout:** Adding items to a cart does not reserve stock. At checkout, totals are computed from server-side prices and stock is validated atomically across every line—failed checkouts preserve the cart and leave stock unchanged, while successful checkouts clear purchased items without overselling.
-- **Fulfilment & Order History:** Sellers mark orders as `Shipped` (triggering an in-app notification), while buyers view order status and preserved unit prices at checkout. Listings support `Draft`, `Published`, and `Archived` states while preserving historical orders.
-
----
+This Lab 2 Spring Boot API stores seller profiles and their handmade product listings in PostgreSQL. Each listing belongs to one seller. Users can create and update either resource, search by a complete category tag regardless of case, and retrieve a seller�s listings.
 
 ## Tech Stack
 
@@ -30,13 +19,16 @@ Create a PostgreSQL database:
 CREATE DATABASE independent_makers_marketplace;
 ```
 
-### 2. Configure `src/main/resources/application.properties`
-```properties
-spring.application.name=Independent Makers Marketplace
-spring.datasource.url=jdbc:postgresql://localhost:5432/independent_makers_marketplace
-spring.datasource.username=postgres
-spring.datasource.password=your_password
-spring.jpa.hibernate.ddl-auto=update
+### 2. Configure Database Password
+`src/main/resources/application.properties` reads `DB_PASSWORD` from your environment or a local `.env` file (`spring.config.import=optional:file:.env[.properties]`).
+
+Create `.env` in the project root (ignored by Git):
+```env
+DB_PASSWORD=your_postgres_password
+```
+Or set `DB_PASSWORD` in your shell before starting:
+```powershell
+$env:DB_PASSWORD="your_postgres_password"
 ```
 
 ### 3. Run the Application
@@ -48,7 +40,9 @@ spring.jpa.hibernate.ddl-auto=update
 # macOS / Linux
 ./mvnw spring-boot:run
 ```
-The server starts on `http://localhost:8080`.
+At startup, PostgreSQL creates a unique index on the uppercase contact email. When upgrading an existing database, any sellers already sharing a case-insensitive email need distinct addresses before the index can be created.
+
+The server starts on `http://localhost:8081`.
 
 ---
 
@@ -89,15 +83,15 @@ The server starts on `http://localhost:8080`.
 
 - **Separation of Layers:** Controllers accept request DTOs and return response DTOs (`SellerProfileCreateRequest`, `SellerProfileReplaceRequest`, `SellerProfilePatchRequest`, `SellerProfileResponse`, and matching `Product*` DTOs). JPA entities stay inside the service and repository layers, and generated IDs are preserved on updates.
 - **`PUT` vs `PATCH`:** `PUT` replaces the full editable state of a record and validates all required fields. `PATCH` updates only the fields provided in the request while preserving all other fields.
-- **Explicit `null` Handling:** Both omitted fields and explicit `null` values in `PATCH` requests deserialize to `null` and leave the existing value unchanged; non-null blank strings or empty tag sets are rejected with `400 Bad Request`.
+- **Explicit `null` Handling:** Both omitted fields and explicit `null` values in `PATCH` requests deserialize to `null` and leave the existing value unchanged; blank names, emails, tag values, or empty tag sets are rejected with `400 Bad Request`.
 
 ---
 
 ## Endpoint Examples & Verification Checklist
 
-1. **Create a Seller Profile (`201 Created`):**
+1. **Sample Request — Create a Seller Profile (`201 Created`):**
    ```bash
-   curl -X POST http://localhost:8080/api/profiles \
+   curl -X POST http://localhost:8081/api/profiles \
      -H "Content-Type: application/json" \
      -d '{
        "shopName": "Clay Studio",
@@ -107,9 +101,9 @@ The server starts on `http://localhost:8080`.
      }'
    ```
 
-2. **Create a Product Listing (`201 Created`):**
+2. **Sample Request — Create a Product Listing (`201 Created`):**
    ```bash
-   curl -X POST http://localhost:8080/api/listings \
+   curl -X POST http://localhost:8081/api/listings \
      -H "Content-Type: application/json" \
      -d '{
        "name": "Glazed tea mug",
@@ -119,15 +113,38 @@ The server starts on `http://localhost:8080`.
      }'
    ```
 
-3. **Verify Tag Search (Mixed Case) & Owner Lookup:**
+3. **Sample Request — Tag Search (Mixed Case) & Owner Lookup:**
    ```bash
-   curl "http://localhost:8080/api/profiles/search?tag=CeRaMiCs"
-   curl "http://localhost:8080/api/listings/search?tag=DRINKWARE"
-   curl http://localhost:8080/api/listings/by-owner/1
+   curl "http://localhost:8081/api/profiles/search?tag=CeRaMiCs"
+   curl "http://localhost:8081/api/listings/search?tag=DRINKWARE"
+   curl http://localhost:8081/api/listings/by-owner/1
    ```
 
-4. **Verify Updates, Persistence & Error Cases:**
-   - `PUT /api/profiles/1` replaces full editable state while keeping `id = 1`.
-   - `PATCH /api/profiles/1` with `{"description": "Updated bio"}` updates only `description` and preserves `shopName`, `email`, and `categories`.
-   - Restart the server and call `GET /api/profiles` and `GET /api/listings` to confirm records persist in PostgreSQL.
-   - Confirm `400` on invalid input, `404` on missing record or unknown `ownerId` (including `/api/listings/by-owner/999`), `409` on duplicate email, and `200 []` on searches with no matches.
+## Request Checklist & Verification Results
+
+Verified against the running application on `http://localhost:8081` (backed by PostgreSQL) using `curl`:
+
+| Check | Request | Observed Result |
+| :--- | :--- | :--- |
+| Create seller profile | `POST /api/profiles` (`Clay Studio`) | `201 Created` (`{"id":4,"shopName":"Clay Studio","email":"clay@example.test",...}`) |
+| Create product listing | `POST /api/listings` (`Glazed tea mug`, `ownerId: 4`) | `201 Created` (`{"id":3,"name":"Glazed tea mug","tags":["drinkware"],"ownerId":4}`) |
+| List & retrieve profiles | `GET /api/profiles`, `GET /api/profiles/4` | `200 OK` with `SellerProfileResponse` DTO fields |
+| Retrieve listing | `GET /api/listings/3` | `200 OK` with `ProductResponse` DTO fields |
+| Profile tag search | `GET /api/profiles/search?tag=CeRaMiCs` | `200 OK` returning `Clay Studio` |
+| Partial / missing tag search | `GET /api/profiles/search?tag=ceram` | `200 OK` returning `[]` |
+| Listing tag search | `GET /api/listings/search?tag=DRINKWARE` | `200 OK` returning `Glazed tea mug` |
+| Listings by existing owner | `GET /api/listings/by-owner/4` | `200 OK` returning `Glazed tea mug` |
+| Listings by unknown owner | `GET /api/listings/by-owner/999` | `404 Not Found` (`Owner not found`) |
+| Patch profile & explicit `null` | `PATCH /api/profiles/4` (`{"description":"Small-batch ceramic studio","shopName":null}`) | `200 OK`, updated `description`; `shopName`, `email`, and `categories` preserved |
+| Replace listing (`PUT`) | `PUT /api/listings/3` | `200 OK`, replaced full editable state and preserved `id: 3` |
+| Duplicate email | `POST /api/profiles` (`CLAY@example.test`) | `409 Conflict` (`Contact email is already in use`) |
+| Invalid input | `POST /api/profiles` (`shopName: ""`, `email: "bad"`, `categories: []`) | `400 Bad Request` |
+| Missing record | `GET /api/profiles/999` | `404 Not Found` (`Seller profile not found`) |
+
+### PostgreSQL verification
+
+Run `./mvnw clean package` on macOS or Linux, or `.\mvnw.cmd clean package` on Windows. Use a separate empty PostgreSQL database for tests by setting `SPRING_DATASOURCE_URL` to its JDBC URL and supplying the database password as described above.
+
+- The clean build passed all four tests with zero failures, errors, or skips.
+- For each of POST, PUT, and PATCH, eight simultaneous requests competed for the same contact email using mixed casing. One request succeeded and seven returned `409 Conflict`.
+- After creating a listing, PUT replaced its editable state and PATCH updated its description. Following a restart of the packaged application, GET returned the same profiles and listing, including the updated fields, generated IDs, and owner association.
