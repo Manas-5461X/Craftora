@@ -1,32 +1,29 @@
 # Independent Makers Marketplace
 
-Independent Makers Marketplace helps shoppers discover handmade goods and the people who make them. Makers can introduce their shops and list their products. Shoppers can browse a shop's catalog or search across shops by category, such as ceramics or jewelry.
+A Spring Boot REST API for discovering handmade goods and the independent makers behind them. Sellers manage shop profiles and product listings, and shoppers browse shops, search by category tags, and paginate through results.
 
 ## Tech Stack
 
 - **Java 17**
-- **Spring Boot 4.2.1** (`spring-boot-starter-webmvc`, `spring-boot-starter-data-jpa`, `spring-boot-starter-validation`, `spring-boot-starter-security`, `spring-boot-starter-security-oauth2-resource-server`)
-- **PostgreSQL** (`org.postgresql:postgresql`)
+- **Spring Boot 4.2.1** (Web MVC, Data JPA, Bean Validation, Security / OAuth2 Resource Server)
+- **PostgreSQL**
 - **Maven Wrapper** (`mvnw` / `mvnw.cmd`)
 
----
-
-## Setup & Database Instructions
+## Setup
 
 ### 1. Create the Database
-Create a PostgreSQL database:
 ```sql
 CREATE DATABASE independent_makers_marketplace;
 ```
 
-### 2. Configure Database Password
-`src/main/resources/application.properties` reads `DB_PASSWORD` from your environment or a local `.env` file (`spring.config.import=optional:file:.env[.properties]`).
+### 2. Configure the Database Password
+`src/main/resources/application.properties` reads `DB_PASSWORD` from your environment or a local `.env` file via `spring.config.import=optional:file:.env[.properties]`.
 
 Create `.env` in the project root (ignored by Git):
 ```env
 DB_PASSWORD=your_postgres_password
 ```
-Or set `DB_PASSWORD` in your shell before starting:
+Or export it in your shell:
 ```powershell
 $env:DB_PASSWORD="your_postgres_password"
 ```
@@ -40,111 +37,163 @@ $env:DB_PASSWORD="your_postgres_password"
 # macOS / Linux
 ./mvnw spring-boot:run
 ```
-At startup, PostgreSQL creates a unique index on the uppercase contact email. When upgrading an existing database, any sellers already sharing a case-insensitive email need distinct addresses before the index can be created.
-
-The server starts on `http://localhost:8081`.
-
----
+The API listens on `http://localhost:8081`. At startup, `src/main/resources/schema.sql` ensures a unique index on `upper(email)` in `seller_profiles` (if upgrading an existing database, resolve any case-insensitive duplicate emails first).
 
 ## API Endpoints
 
 ### Seller Profiles (`/api/profiles`)
 
-| Method | Path | Action | Status Codes |
+| Method | Path | Description | Status Codes |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/profiles` | Create a seller profile | `201`, `400`, `409` |
-| `GET` | `/api/profiles` | List all seller profiles | `200` |
-| `GET` | `/api/profiles/{id}` | Get a seller profile by ID | `200`, `404` |
-| `PUT` | `/api/profiles/{id}` | Replace full editable state | `200`, `400`, `404`, `409` |
+| `GET` | `/api/profiles` | List seller profiles (paginated) | `200`, `400` |
+| `GET` | `/api/profiles/{id}` | Get a seller profile by ID | `200`, `400`, `404` |
+| `PUT` | `/api/profiles/{id}` | Replace all editable fields | `200`, `400`, `404`, `409` |
 | `PATCH` | `/api/profiles/{id}` | Partially update supplied fields | `200`, `400`, `404`, `409` |
-| `GET` | `/api/profiles/search?tag={tag}` | Search profiles by exact tag (case-insensitive) | `200`, `400` |
+| `GET` | `/api/profiles/search?tag={tag}` | Exact case-insensitive tag search (paginated) | `200`, `400` |
 
 ### Product Listings (`/api/listings`)
 
-| Method | Path | Action | Status Codes |
+| Method | Path | Description | Status Codes |
 | :--- | :--- | :--- | :--- |
 | `POST` | `/api/listings` | Create a listing under an existing seller | `201`, `400`, `404` |
-| `GET` | `/api/listings` | List all product listings | `200` |
-| `GET` | `/api/listings/{id}` | Get a product listing by ID | `200`, `404` |
-| `PUT` | `/api/listings/{id}` | Replace full editable state | `200`, `400`, `404` |
+| `GET` | `/api/listings` | List product listings (paginated) | `200`, `400` |
+| `GET` | `/api/listings/{id}` | Get a listing by ID | `200`, `400`, `404` |
+| `PUT` | `/api/listings/{id}` | Replace all editable fields | `200`, `400`, `404` |
 | `PATCH` | `/api/listings/{id}` | Partially update supplied fields | `200`, `400`, `404` |
-| `GET` | `/api/listings/search?tag={tag}` | Search listings by exact tag (case-insensitive) | `200`, `400` |
-| `GET` | `/api/listings/by-owner/{ownerId}` | List products for an existing seller | `200`, `404` |
+| `GET` | `/api/listings/search?tag={tag}` | Exact case-insensitive tag search (paginated) | `200`, `400` |
+| `GET` | `/api/listings/by-owner/{ownerId}` | List listings for an existing seller (paginated) | `200`, `400`, `404` |
 
-### Status Code Rules
-- `201 Created` on resource creation, `200 OK` on reads and updates (empty arrays `[]` when no records match).
-- `400 Bad Request` for invalid DTO fields or blank search parameters.
-- `404 Not Found` for missing profiles, missing listings, or unknown `ownerId`.
-- `409 Conflict` for duplicate seller contact emails (case-insensitive).
+## Pagination
 
----
+All collection routes accept `page` (default `0`, min `0`) and `size` (default `10`, range `1` to `100`), sort by `id` ascending, and filter in PostgreSQL before slicing.
 
-## DTO Decisions & Update Behavior
+```json
+{
+  "content": [],
+  "page": 0,
+  "size": 10,
+  "totalElements": 0,
+  "totalPages": 0,
+  "first": true,
+  "last": true
+}
+```
 
-- **Separation of Layers:** Controllers accept request DTOs and return response DTOs (`SellerProfileCreateRequest`, `SellerProfileReplaceRequest`, `SellerProfilePatchRequest`, `SellerProfileResponse`, and matching `Product*` DTOs). JPA entities stay inside the service and repository layers, and generated IDs are preserved on updates.
-- **`PUT` vs `PATCH`:** `PUT` replaces the full editable state of a record and validates all required fields. `PATCH` updates only the fields provided in the request while preserving all other fields.
-- **Explicit `null` Handling:** Both omitted fields and explicit `null` values in `PATCH` requests deserialize to `null` and leave the existing value unchanged; blank names, emails, tag values, or empty tag sets are rejected with `400 Bad Request`.
+- When `totalElements` is `0`, both `first` and `last` are `true`.
+- An out-of-range page returns `200` with empty `content` and the real `totalElements` and `totalPages`.
 
----
+## DTO Design Decisions
 
-## Endpoint Examples & Verification Checklist
+- **Layer separation:** Controllers accept request DTOs (`CreateRequest`, `ReplaceRequest`, `PatchRequest`) and return response DTOs (`SellerProfileResponse`, `ProductResponse`, and page wrappers). JPA entities stay inside the service and repository layers, and generated IDs cannot be overwritten.
+- **`PATCH` uses classes instead of records:** `SellerProfilePatchRequest` and `ProductPatchRequest` use `@JsonSetter(nulls = Nulls.FAIL)` on setters so Jackson rejects explicit `null` values (`400`) while ignoring omitted keys.
+- **Tags validated as `List`:** Incoming `categories`/`tags` stay in a `List` during validation so duplicate entries still count toward the 10-tag limit; the service converts valid lists into a `LinkedHashSet` before saving.
+- **Dedicated page and error wrappers:** Collection responses use `SellerProfilePageResponse` / `ProductPageResponse`, keeping HTTP JSON fields independent of Spring Data internals. Errors use `ErrorResponse`.
 
-1. **Sample Request — Create a Seller Profile (`201 Created`):**
-   ```bash
-   curl -X POST http://localhost:8081/api/profiles \
-     -H "Content-Type: application/json" \
-     -d '{
-       "shopName": "Clay Studio",
-       "email": "clay@example.test",
-       "description": "Makes ceramic kitchenware",
-       "categories": ["ceramics"]
-     }'
-   ```
+## Validation and Update Rules
 
-2. **Sample Request — Create a Product Listing (`201 Created`):**
-   ```bash
-   curl -X POST http://localhost:8081/api/listings \
-     -H "Content-Type: application/json" \
-     -d '{
-       "name": "Glazed tea mug",
-       "description": "Handmade blue stoneware mug",
-       "tags": ["drinkware"],
-       "ownerId": 1
-     }'
-   ```
+All string fields and tags are trimmed before length checks.
 
-3. **Sample Request — Tag Search (Mixed Case) & Owner Lookup:**
-   ```bash
-   curl "http://localhost:8081/api/profiles/search?tag=CeRaMiCs"
-   curl "http://localhost:8081/api/listings/search?tag=DRINKWARE"
-   curl http://localhost:8081/api/listings/by-owner/1
-   ```
+| Field | Rule |
+| :--- | :--- |
+| `shopName` / `name` | Required, nonblank, 2 to 100 characters |
+| `email` | Required, valid format, up to 254 characters, unique (case-insensitive) |
+| `description` | Required, nonblank, 5 to 1000 characters |
+| `categories` / `tags` | Required array of 0 to 10 entries; each nonblank and 1 to 40 characters |
+| `ownerId` | Required positive integer (`1.5` and quoted strings are rejected) |
+| `id` / `ownerId` path params | Positive integer |
+| `tag` search param | Required, nonblank, 1 to 40 characters after trimming |
+
+- **`PUT`** replaces the full editable state while preserving the generated `id`.
+- **`PATCH`** updates only supplied fields:
+  - `{}` is a valid no-op.
+  - Omitted fields remain unchanged.
+  - Explicit `null` for any field returns `400`.
+  - `[]` clears `categories` or `tags`.
+
+## Error Format
+
+All errors share a single JSON shape:
+
+```json
+{
+  "status": 400,
+  "message": "Invalid parameter",
+  "path": "/api/listings",
+  "errors": {
+    "page": "must be greater than or equal to 0"
+  }
+}
+```
+
+- `400` for validation failures, invalid parameters, malformed JSON, missing bodies/params, and type mismatches.
+- `404` for missing profiles, listings, or owners.
+- `409` for duplicate seller contact emails (enforced by lookup and the PostgreSQL unique index).
+- `405` / `415` preserve framework HTTP status codes and headers.
+- `500` returns `"Internal server error"` with an empty `errors` object while logging the cause server-side.
+
+## Sample Requests
+
+```bash
+# Create a seller profile
+curl -X POST http://localhost:8081/api/profiles \
+  -H "Content-Type: application/json" \
+  -d '{
+    "shopName": "Clay Studio",
+    "email": "clay@example.test",
+    "description": "Makes ceramic kitchenware",
+    "categories": ["ceramics"]
+  }'
+
+# Create a product listing
+curl -X POST http://localhost:8081/api/listings \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Glazed tea mug",
+    "description": "Handmade blue stoneware mug",
+    "tags": ["drinkware"],
+    "ownerId": 1
+  }'
+
+# Paginated search and owner lookup
+curl "http://localhost:8081/api/profiles/search?tag=CeRaMiCs&page=0&size=10"
+curl "http://localhost:8081/api/listings/search?tag=DRINKWARE&page=0&size=10"
+curl "http://localhost:8081/api/listings/by-owner/1?page=0&size=10"
+
+# Partial update (omitted fields preserved) and clearing tags
+curl -X PATCH http://localhost:8081/api/profiles/1 \
+  -H "Content-Type: application/json" \
+  -d '{"description": "Small-batch ceramic studio"}'
+
+curl -X PATCH http://localhost:8081/api/listings/1 \
+  -H "Content-Type: application/json" \
+  -d '{"tags": []}'
+```
 
 ## Request Checklist & Verification Results
 
-Verified against the running application on `http://localhost:8081` (backed by PostgreSQL) using `curl`:
+Run the test suite (optionally point `SPRING_DATASOURCE_URL` at a separate empty PostgreSQL database):
+```powershell
+.\mvnw.cmd test
+```
+Latest run: `Tests run: 9, Failures: 0, Errors: 0, Skipped: 0` (`BUILD SUCCESS`).
 
-| Check | Request | Observed Result |
+| Scenario | Request | Expected & Observed Result |
 | :--- | :--- | :--- |
-| Create seller profile | `POST /api/profiles` (`Clay Studio`) | `201 Created` (`{"id":4,"shopName":"Clay Studio","email":"clay@example.test",...}`) |
-| Create product listing | `POST /api/listings` (`Glazed tea mug`, `ownerId: 4`) | `201 Created` (`{"id":3,"name":"Glazed tea mug","tags":["drinkware"],"ownerId":4}`) |
-| List & retrieve profiles | `GET /api/profiles`, `GET /api/profiles/4` | `200 OK` with `SellerProfileResponse` DTO fields |
-| Retrieve listing | `GET /api/listings/3` | `200 OK` with `ProductResponse` DTO fields |
-| Profile tag search | `GET /api/profiles/search?tag=CeRaMiCs` | `200 OK` returning `Clay Studio` |
-| Partial / missing tag search | `GET /api/profiles/search?tag=ceram` | `200 OK` returning `[]` |
-| Listing tag search | `GET /api/listings/search?tag=DRINKWARE` | `200 OK` returning `Glazed tea mug` |
-| Listings by existing owner | `GET /api/listings/by-owner/4` | `200 OK` returning `Glazed tea mug` |
-| Listings by unknown owner | `GET /api/listings/by-owner/999` | `404 Not Found` (`Owner not found`) |
-| Patch profile & explicit `null` | `PATCH /api/profiles/4` (`{"description":"Small-batch ceramic studio","shopName":null}`) | `200 OK`, updated `description`; `shopName`, `email`, and `categories` preserved |
-| Replace listing (`PUT`) | `PUT /api/listings/3` | `200 OK`, replaced full editable state and preserved `id: 3` |
-| Duplicate email | `POST /api/profiles` (`CLAY@example.test`) | `409 Conflict` (`Contact email is already in use`) |
-| Invalid input | `POST /api/profiles` (`shopName: ""`, `email: "bad"`, `categories: []`) | `400 Bad Request` |
-| Missing record | `GET /api/profiles/999` | `404 Not Found` (`Seller profile not found`) |
-
-### PostgreSQL verification
-
-Run `./mvnw clean package` on macOS or Linux, or `.\mvnw.cmd clean package` on Windows. Use a separate empty PostgreSQL database for tests by setting `SPRING_DATASOURCE_URL` to its JDBC URL and supplying the database password as described above.
-
-- The clean build passed all four tests with zero failures, errors, or skips.
-- For each of POST, PUT, and PATCH, eight simultaneous requests competed for the same contact email using mixed casing. One request succeeded and seven returned `409 Conflict`.
-- After creating a listing, PUT replaced its editable state and PATCH updated its description. Following a restart of the packaged application, GET returned the same profiles and listing, including the updated fields, generated IDs, and owner association.
+| Create & retrieve profile | `POST /api/profiles`, `GET /api/profiles/{id}` | `201 Created`, `200 OK` with DTO fields |
+| Create & retrieve listing | `POST /api/listings`, `GET /api/listings/{id}` | `201 Created`, `200 OK` with DTO fields and `ownerId` |
+| Replace (`PUT`) | `PUT /api/profiles/{id}`, `PUT /api/listings/{id}` | `200 OK`, replaces full editable state, preserves `id` |
+| Patch (`PATCH`) no-op / partial | `PATCH` with `{}`, or single field | `200 OK`, omitted fields preserved |
+| Patch clear tags | `PATCH` with `{"categories": []}` / `{"tags": []}` | `200 OK`, clears stored tags |
+| Patch explicit `null` | `PATCH` with `{"description": null}` / `{"categories": null}` | `400 Bad Request` with field error; row unchanged |
+| Paginated collection routes | `GET /api/profiles`, `/api/profiles/search`, `/api/listings`, `/api/listings/search`, `/api/listings/by-owner/{ownerId}` | `200 OK`, sorted by `id` ascending with page metadata |
+| Distinct mixed-case tag search | `GET /api/profiles/search?tag=  UnIqTaG  &page=1&size=1` | `200 OK`, exact case-insensitive match, counted once per record |
+| Out-of-range page | `GET /api/profiles/search?tag=...&page=9&size=1` | `200 OK`, empty `content`, real `totalElements` and `totalPages` |
+| Zero matches / empty owner | `GET /api/listings/search?tag=no-such-tag&page=9`, `GET /api/listings/by-owner/{id}` | `200 OK`, empty `content`, `totalElements: 0`, `totalPages: 0`, `first: true`, `last: true` |
+| Invalid DTO / boundaries | 1-char name, 1001-char description, 11 duplicate tags, blank fields | `400 Bad Request` with field details in `errors`; 1000-char description persisted |
+| Invalid path / paging / search | `id=0`, `ownerId=0`, `page=-1`, `size=101`, `size=abc`, missing or 41-char `tag` | `400 Bad Request` with parameter name in `errors` |
+| Malformed body / strict types | Broken JSON, missing body, `"ownerId": 1.5`, `"ownerId": "1"` | `400 Bad Request` |
+| Missing resource / unknown owner | `GET /api/profiles/999999`, `GET /api/listings/by-owner/999999`, `POST /api/listings` with unknown `ownerId` | `404 Not Found` |
+| Duplicate email | `POST /api/profiles` with existing email in different case | `409 Conflict` |
+| Framework HTTP errors | `DELETE /api/listings/1`, `POST /api/listings` with `text/plain` | `405 Method Not Allowed`, `415 Unsupported Media Type` with `ErrorResponse` |
+| Unexpected exception (`catchAll`) | Simulated service failure via mock | `500 Internal Server Error`, `"Internal server error"`, empty `errors`, cause logged server-side |
