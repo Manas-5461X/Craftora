@@ -18,6 +18,7 @@ public class SellerProfile {
     @Column(nullable = false, unique = true)
     private String email;
 
+    @Column(length = 1000)
     private String description;
 
     @ElementCollection(fetch = FetchType.EAGER)
